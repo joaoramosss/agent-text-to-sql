@@ -11,7 +11,7 @@ import threading
 import openai
 from openai import OpenAI
 
-from textsql.errors import LLMError
+from textsql.errors import LLMError, RateLimitError
 from textsql.llm.base import Message
 
 
@@ -46,6 +46,9 @@ class OpenAICompatibleClient:
                 messages=messages,  # type: ignore[arg-type]  # dicts simples são aceitos em runtime
                 temperature=temperature,
             )
+        except openai.RateLimitError as exc:
+            # o SDK já esperou e repetiu; se ainda deu 429, a cota do minuto acabou
+            raise RateLimitError(f"{type(exc).__name__}: {exc}") from exc
         except openai.APIError as exc:
             # traduz para um erro do projeto: o agente não precisa conhecer o SDK da OpenAI
             raise LLMError(f"{type(exc).__name__}: {exc}") from exc

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from pydantic import BaseModel, PositiveFloat, PositiveInt
+from pydantic import BaseModel, NonNegativeInt, PositiveFloat, PositiveInt
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,6 +28,9 @@ class Settings(BaseModel):
     sql_max_rows: PositiveInt = 1000
     sql_timeout_seconds: PositiveFloat = 10.0
     agent_max_attempts: PositiveInt = 3
+    # interface: perguntas por sessão do navegador (0 = sem limite). Protege a cota gratuita
+    # do provedor de LLM, que é dividida entre todos os visitantes da demo.
+    session_max_questions: NonNegativeInt = 20
     # observabilidade: arquivo JSONL com um trace por pergunta (None = desligado)
     trace_file: Path | None = PROJECT_ROOT / "logs" / "traces.jsonl"
 
@@ -42,6 +45,7 @@ ENV_VARS: dict[str, str] = {
     "SQL_MAX_ROWS": "sql_max_rows",
     "SQL_TIMEOUT_SECONDS": "sql_timeout_seconds",
     "AGENT_MAX_ATTEMPTS": "agent_max_attempts",
+    "SESSION_MAX_QUESTIONS": "session_max_questions",
     "TRACE_FILE": "trace_file",
 }
 

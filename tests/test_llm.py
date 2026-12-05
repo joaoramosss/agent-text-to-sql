@@ -7,6 +7,7 @@ import pytest
 from conftest import FakeLLM
 
 from textsql.config import Settings
+from textsql.errors import RateLimitError
 from textsql.llm import PROVIDERS, LLMClient, LLMError, get_llm
 from textsql.llm.openai_compat import OpenAICompatibleClient
 
@@ -61,4 +62,18 @@ def test_erro_do_sdk_vira_llmerror(monkeypatch):
 
     monkeypatch.setattr(client._client.chat.completions, "create", fail)
     with pytest.raises(LLMError, match="APIConnectionError"):
+        client.complete([{"role": "user", "content": "oi"}])
+
+
+def test_429_vira_ratelimiterror(monkeypatch):
+    client = OpenAICompatibleClient(base_url="http://teste", api_key="k", model="m")
+    request = httpx2.Request("POST", "http://teste")
+
+    def fail(**_):
+        raise openai.RateLimitError(
+            "limite", response=httpx2.Response(429, request=request), body=None
+        )
+
+    monkeypatch.setattr(client._client.chat.completions, "create", fail)
+    with pytest.raises(RateLimitError):  # subclasse de LLMError: quem só trata LLMError segue ok
         client.complete([{"role": "user", "content": "oi"}])

@@ -5,17 +5,23 @@ Rode: uv run streamlit run streamlit_app.py
 O app só desenha: perguntar é com o `Agent`, escolher o gráfico é com `display.py`.
 O histórico da conversa fica em `st.session_state` (um por aba do navegador) e é passado
 ao agente a cada pergunta; o agente em si é um só, compartilhado e sem estado.
+
+No deploy o disco começa vazio: a primeira sessão gera o banco (`build_agent(prepare_db=True)`).
+A cota gratuita do LLM é dividida entre todos os visitantes, então cada aba tem um limite de
+perguntas (`SESSION_MAX_QUESTIONS`) e o erro 429 vira um aviso para esperar.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
 from textsql.agent import AgentResult, build_agent
+from textsql.config import load_settings
 from textsql.display import (
     ChartSpec,
     as_time,
@@ -24,7 +30,7 @@ from textsql.display import (
     spans_frame,
     suggest_chart,
 )
-from textsql.errors import LLMError
+from textsql.errors import LLMError, RateLimitError
 
 # uma linha por pergunta no console / logs da hospedagem (ver tracing.LoggingTraceSink)
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -41,9 +47,22 @@ EXAMPLES = [
 ]
 
 
-@st.cache_resource(show_spinner="Abrindo o banco...")
+def export_secrets() -> None:
+    """Copia os secrets de primeiro nível (painel do Streamlit Cloud ou .streamlit/secrets.toml)
+    para variáveis de ambiente, onde `config.load_settings` procura. Assim a configuração
+    continua sem depender do Streamlit, e uma variável já definida no ambiente tem prioridade."""
+    try:
+        items = dict(st.secrets)
+    except Exception:  # sem arquivo de secrets: rodando local, com .env
+        return
+    for key, value in items.items():
+        if isinstance(value, str | int | float | bool) and key not in os.environ:
+            os.environ[key] = str(value)
+
+
+@st.cache_resource(show_spinner="Preparando o banco (na primeira abertura baixa o dataset)...")
 def get_agent():
-    return build_agent()
+    return build_agent(prepare_db=True)
 
 
 def main() -> None:
@@ -54,14 +73,23 @@ def main() -> None:
         "O agente escreve o SQL, executa e explica o resultado."
     )
 
+    export_secrets()
     try:
         agent = get_agent()
-    except (ValueError, FileNotFoundError) as exc:  # chave do LLM ausente, banco não gerado
+    except ValueError as exc:  # chave do LLM ausente, configuração inválida
         st.error(f"Configuração incompleta: {exc}")
+        st.stop()
+    except Exception as exc:  # download/carga do dataset; o cache não guarda a falha
+        logging.getLogger("textsql").exception("falha ao preparar o banco")
+        st.error(f"Não consegui preparar o banco de dados. Recarregue a página.\n\n{exc}")
         st.stop()
 
     history: list[AgentResult] = st.session_state.setdefault("history", [])
-    sidebar(history)
+    limit = load_settings().session_max_questions
+    # conta toda pergunta enviada ao LLM; "Nova conversa" limpa o histórico, não o contador
+    asked: int = st.session_state.setdefault("questions_asked", 0)
+    limit_reached = bool(limit) and asked >= limit
+    sidebar(history, examples_disabled=limit_reached)
 
     for i, result in enumerate(history):
         with st.chat_message("user"):
@@ -69,17 +97,32 @@ def main() -> None:
         with st.chat_message("assistant"):
             render_result(result, key=str(i))
 
-    question = st.chat_input("Ex.: qual estado tem mais clientes?")
+    question = st.chat_input("Ex.: qual estado tem mais clientes?", disabled=limit_reached)
     question = question or st.session_state.pop("pending_question", None)
+    if limit_reached:
+        st.info(
+            f"Esta demo aceita {limit} perguntas por sessão, para dividir a cota gratuita do "
+            "modelo entre os visitantes. Para continuar, rode o projeto localmente (veja o "
+            "README no GitHub)."
+        )
+        return
     if not question:
         return
 
     with st.chat_message("user"):
         st.markdown(escape_markdown(question))
     with st.chat_message("assistant"):
+        st.session_state["questions_asked"] = asked + 1
         try:
             with st.spinner("Gerando e executando o SQL..."):
                 result = agent.ask(question, history)
+        except RateLimitError:
+            st.warning(
+                "O limite de requisições por minuto do plano gratuito do modelo foi atingido "
+                "(a cota é dividida entre todos os visitantes). Espere cerca de 1 minuto e "
+                "tente de novo."
+            )
+            return
         except LLMError as exc:
             st.error(
                 f"O provedor de LLM falhou (rede ou limite de requisições). Tente de novo.\n\n{exc}"
@@ -89,13 +132,14 @@ def main() -> None:
     history.append(result)
 
 
-def sidebar(history: list[AgentResult]) -> None:
+def sidebar(history: list[AgentResult], *, examples_disabled: bool = False) -> None:
     with st.sidebar:
         st.subheader("Exemplos")
         for example in EXAMPLES:
             st.button(
                 example,
                 width="stretch",
+                disabled=examples_disabled,
                 on_click=st.session_state.update,
                 kwargs={"pending_question": example},
             )

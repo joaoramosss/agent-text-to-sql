@@ -12,9 +12,14 @@ Decisões:
 
 from __future__ import annotations
 
+import logging
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import duckdb
+
+log = logging.getLogger(__name__)
 
 # arquivo CSV -> nome da tabela
 TABLES: dict[str, str] = {
@@ -89,3 +94,24 @@ def load_olist(source_dir: Path, db_path: Path) -> dict[str, int]:
             con.execute(f"CREATE TABLE {table} AS {select}")
             counts[table] = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
     return counts
+
+
+_build_lock = threading.Lock()
+
+
+def ensure_database(db_path: Path, download: Callable[[], Path] = download_olist) -> bool:
+    """Gera `db_path` se ele não existir. Devolve True se gerou, False se já existia.
+
+    Feito para o deploy: o disco da hospedagem começa vazio a cada reinício. A carga vai para
+    um arquivo temporário e só no fim é renomeada, então uma carga interrompida nunca deixa um
+    banco pela metade que pareça pronto. O lock evita duas sessões gerando ao mesmo tempo.
+    """
+    with _build_lock:
+        if db_path.exists():
+            return False
+        log.info("banco %s não encontrado; baixando o Olist e gerando", db_path)
+        tmp_path = db_path.with_name(db_path.name + ".tmp")
+        counts = load_olist(download(), tmp_path)
+        tmp_path.replace(db_path)
+        log.info("banco gerado: %s tabelas, %s linhas", len(counts), sum(counts.values()))
+        return True

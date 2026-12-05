@@ -5,7 +5,7 @@ question → reads the schema → generates SQL → runs it on DuckDB → fixes 
 fails → answers with a table/chart and a short explanation.
 
 The agent talks to users in Brazilian Portuguese (prompts, answers and UI), since the dataset comes
-from a Brazilian marketplace; the code and documentation are in English.
+from a Brazilian marketplace; this documentation is in English.
 
 > Work in progress. Current stage: **8 — Deploy** (public demo, final README and GIF).
 
@@ -47,6 +47,29 @@ uv run python scripts/traces.py       # latency per step, retries, tokens and er
 uv run pytest                         # tests
 uv run ruff check .                   # lint
 ```
+
+## Deployment
+
+The demo runs on [Streamlit Community Cloud](https://streamlit.io/cloud) (free tier), deployed
+straight from this repository: every push to `main` redeploys the app.
+
+- **Dependencies**: the platform installs from `uv.lock` on Python 3.12, so the deployed app
+  uses exactly the same versions as local development.
+- **Secrets**: `GROQ_API_KEY` (and any other `.env` variable) goes in the app's *Secrets*
+  panel, in TOML format. `streamlit_app.py` copies those secrets into environment variables, so
+  `config.py` stays the single, Streamlit-agnostic place that reads configuration.
+- **Database**: the host's disk starts empty after every restart. The first session builds
+  `data/olist.duckdb` (download from Kaggle + load, under a minute) behind a lock, writing to a
+  temporary file that is only renamed when complete; later sessions reuse it.
+- **LLM quota**: the Groq free tier allows ~3 questions per minute, shared by every visitor.
+  Each browser session is capped at `SESSION_MAX_QUESTIONS` questions (default 20), and an HTTP
+  429 from the provider becomes a "wait about a minute" notice instead of a generic error.
+- **Traces**: `logs/traces.jsonl` does not survive restarts, but the one-line-per-question log
+  stays available in the platform's logs.
+
+To deploy your own copy: fork the repo, create an app at
+[share.streamlit.io](https://share.streamlit.io) pointing to `streamlit_app.py`, and paste
+`GROQ_API_KEY = "..."` into *Advanced settings → Secrets*.
 
 ## Project structure
 
@@ -123,7 +146,7 @@ each answer.
 - `scripts/traces.py`: p50/p95 per step, retry rate, tokens and most common errors.
 
 A failure while writing a trace never takes the agent down; an LLM failure mid-question also
-produces a trace (`status=llm_error`). Same trace/span model as OpenTelemetry, with no external
+produces a trace (`status=llm_error`, or `rate_limited` when the provider's quota runs out). Same trace/span model as OpenTelemetry, with no external
 dependency.
 
 Real measurements (gpt-oss-120b on Groq): generating SQL ~1.4 s (p50), validating ~12 ms,
@@ -157,4 +180,5 @@ The table and the SQL (including failed attempts) are always available for every
 | `db.py` (engine) | `read_only`, `enable_external_access=false`, `lock_configuration=true`; DuckDB's own parser confirms a single `SELECT` | `read_only` still allows `CREATE TEMP TABLE`, hence the AST check |
 
 Limits: `SQL_MAX_ROWS` (default 1000, detected with `LIMIT N+1`), `SQL_TIMEOUT_SECONDS`
-(default 10, via `interrupt()`), `AGENT_MAX_ATTEMPTS` (default 3).
+(default 10, via `interrupt()`), `AGENT_MAX_ATTEMPTS` (default 3), `SESSION_MAX_QUESTIONS`
+(default 20 per browser session; 0 = unlimited).

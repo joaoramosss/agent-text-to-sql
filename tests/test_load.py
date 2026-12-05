@@ -1,7 +1,7 @@
 import pytest
 
 from textsql.db import Database
-from textsql.load import TABLES, load_olist
+from textsql.load import TABLES, ensure_database, load_olist
 
 
 def test_cria_todas_as_tabelas(mini_db):
@@ -40,3 +40,25 @@ def test_carga_e_idempotente(mini_source, tmp_path):
 def test_falha_claro_se_faltar_csv(tmp_path):
     with pytest.raises(FileNotFoundError, match="olist_orders_dataset.csv"):
         load_olist(tmp_path, tmp_path / "x.duckdb")
+
+
+def test_ensure_database_gera_quando_falta(mini_source, tmp_path):
+    db_path = tmp_path / "deploy" / "olist.duckdb"
+    assert ensure_database(db_path, download=lambda: mini_source) is True
+    assert not db_path.with_name("olist.duckdb.tmp").exists()  # carga vai para tmp e renomeia
+    with Database(db_path) as db:
+        assert db.tables() == sorted(TABLES.values())
+
+
+def test_ensure_database_nao_baixa_se_ja_existe(mini_db_path):
+    def no_download():
+        raise AssertionError("não deveria baixar")
+
+    assert ensure_database(mini_db_path, download=no_download) is False
+
+
+def test_ensure_database_falha_sem_deixar_banco_pela_metade(tmp_path):
+    db_path = tmp_path / "olist.duckdb"
+    with pytest.raises(FileNotFoundError):
+        ensure_database(db_path, download=lambda: tmp_path)  # pasta sem os CSVs
+    assert not db_path.exists()  # a próxima sessão tenta de novo

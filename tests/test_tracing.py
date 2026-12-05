@@ -5,7 +5,7 @@ import pytest
 from conftest import FakeLLM
 
 from textsql.agent import Agent
-from textsql.errors import LLMError
+from textsql.errors import LLMError, RateLimitError
 from textsql.tracing import (
     MAX_TEXT,
     JsonlTraceSink,
@@ -206,6 +206,20 @@ def test_falha_do_llm_ainda_gera_trace(mini_db):
     [trace] = sink.traces
     assert trace.status == "llm_error"
     assert trace.spans[0].name == "generate_sql" and "sem rede" in trace.spans[0].error
+
+
+class ThrottledLLM(FakeLLM):
+    def complete(self, messages, *, temperature=0.0):
+        raise RateLimitError("RateLimitError: 429")
+
+
+def test_limite_do_provedor_tem_status_proprio(mini_db):
+    sink = ListSink()
+    with pytest.raises(RateLimitError):
+        Agent(ThrottledLLM(), mini_db, trace_sinks=[sink]).ask("x")
+
+    [trace] = sink.traces
+    assert trace.status == "rate_limited"  # separado de llm_error nas métricas
 
 
 def test_sink_quebrado_nao_derruba_o_agente(mini_db):

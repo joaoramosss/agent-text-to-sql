@@ -20,7 +20,10 @@ question (+ conversation history)
 - `Agent.ask(question, history)` returns an `AgentResult` (status, SQL, rows, answer,
   attempts). The agent is stateless; the caller passes the history.
 - Exceptions: `SQLError` (recoverable, goes back to the LLM), `UnsafeSQLError` (block), `LLMError`
-  (provider failure). See `src/textsql/errors.py`.
+  (provider failure; its subclass `RateLimitError` is HTTP 429, trace status `rate_limited`).
+  See `src/textsql/errors.py`.
+- Deploy: `build_agent(prepare_db=True)` (used by the app) builds the database on first run if
+  it is missing (`load.ensure_database`); scripts still require `load_data.py`.
 - Security in 3 layers: prompt → AST validation (a single SELECT, schema tables only, no
   file/network functions) → locked-down DuckDB (`read_only`, `enable_external_access=false`,
   `lock_configuration=true`, DuckDB's parser confirms a single SELECT).
@@ -31,7 +34,7 @@ question (+ conversation history)
 src/textsql/
   config.py        Settings read from .env (the only place that knows the variable names)
   llm/             LLMClient contract (Protocol) + OpenAI-compatible client + get_llm()
-  load.py          loads the Olist CSVs into DuckDB
+  load.py          loads the Olist CSVs into DuckDB; ensure_database() for the deploy
   db.py            hardened connection; run() with row limit and timeout
   guardrails.py    validation of the LLM's SQL
   errors.py        project exceptions
@@ -67,7 +70,10 @@ uv run ruff check . && uv run ruff format .
 
 `LLM_PROVIDER` (groq | openrouter), `LLM_MODEL`, `GROQ_API_KEY` / `OPENROUTER_API_KEY`,
 `DB_PATH`, `SQL_MAX_ROWS` (1000), `SQL_TIMEOUT_SECONDS` (10), `AGENT_MAX_ATTEMPTS` (3),
+`SESSION_MAX_QUESTIONS` (20 per browser session; 0 = unlimited),
 `TRACE_FILE` (default `logs/traces.jsonl`; `off` disables the file).
+On Streamlit Cloud the same variables come from the *Secrets* panel: `streamlit_app.py` copies
+`st.secrets` into the environment before reading the configuration.
 Every new variable goes into `config.ENV_VARS` and `.env.example` (a test checks this).
 
 ## Conventions

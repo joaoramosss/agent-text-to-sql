@@ -29,9 +29,10 @@ import pandas as pd
 
 from textsql.config import Settings, load_settings
 from textsql.db import Database, QueryResult
-from textsql.errors import LLMError, SQLError, UnsafeSQLError
+from textsql.errors import LLMError, RateLimitError, SQLError, UnsafeSQLError
 from textsql.guardrails import validate_sql
 from textsql.llm import LLMClient, Message, get_llm
+from textsql.load import ensure_database
 from textsql.prompts import load_prompt
 from textsql.schema import schema_description
 from textsql.sql_utils import extract_sql, no_sql_reason
@@ -114,6 +115,9 @@ class Agent:
             result.trace = trace
             status = result.status
             return result
+        except RateLimitError:
+            status = "rate_limited"  # cota do provedor, não defeito: separado nas métricas
+            raise
         finally:
             trace.finish(status)
             emit_safely(trace, self.trace_sinks)
@@ -248,14 +252,20 @@ class Agent:
         return f"Pergunta: {question}\n\nSQL:\n{sql}\n\n{header}\n{sample}"
 
 
-def build_agent(settings: Settings | None = None) -> Agent:
-    """Monta o agente a partir do `.env` (provedor, banco, limites e destino dos traces)."""
+def build_agent(settings: Settings | None = None, *, prepare_db: bool = False) -> Agent:
+    """Monta o agente a partir do `.env` (provedor, banco, limites e destino dos traces).
+
+    `prepare_db=True` baixa o Olist e gera o banco se ele não existir (uso no deploy, onde o
+    disco começa vazio). Sem isso, banco ausente é erro: os scripts pedem `load_data.py`."""
     settings = settings or load_settings()
+    llm = get_llm(settings)  # falha cedo se faltar a chave, antes de qualquer download
+    if prepare_db:
+        ensure_database(settings.db_path)
     sinks: list[TraceSink] = [LoggingTraceSink()]
     if settings.trace_file:  # TRACE_FILE=off desliga o arquivo (o log continua)
         sinks.append(JsonlTraceSink(settings.trace_file))
     return Agent(
-        get_llm(settings),
+        llm,
         Database(settings.db_path),
         max_attempts=settings.agent_max_attempts,
         max_rows=settings.sql_max_rows,

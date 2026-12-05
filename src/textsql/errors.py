@@ -7,6 +7,8 @@ A divisão que importa para o agente é *quem pode resolver o problema*:
 - `UnsafeSQLError`: bloqueio de segurança. Nunca volta para o modelo; o agente para na hora,
   para não ficar "negociando" com ele um jeito de passar pelo guardrail.
 - `LLMError`: falha de infraestrutura (rede, cota, provedor fora do ar). Não é culpa do SQL.
+  `RateLimitError` é o caso do limite de requisições (HTTP 429): passa sozinho em ~1 minuto,
+  então a interface pede para esperar em vez de mostrar uma falha genérica.
 """
 
 
@@ -28,3 +30,7 @@ class UnsafeSQLError(TextSQLError):
 
 class LLMError(TextSQLError):
     """Falha ao chamar o provedor de LLM (rede, limite de requisições, erro do servidor)."""
+
+
+class RateLimitError(LLMError):
+    """O provedor recusou por limite de requisições (HTTP 429), mesmo após as retentativas."""
