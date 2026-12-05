@@ -1,12 +1,17 @@
 # agent-text-to-sql
 
-Agente conversacional que responde perguntas em português sobre dados de e-commerce (dataset Olist):
-pergunta → lê o schema → gera SQL → executa no DuckDB → corrige sozinho se der erro → responde com tabela/gráfico e explicação curta.
+Conversational agent that answers natural-language questions about e-commerce data (Olist dataset):
+question → reads the schema → generates SQL → runs it on DuckDB → fixes the query by itself if it
+fails → answers with a table/chart and a short explanation.
 
-> Em construção. Etapa atual: **7 — Observabilidade** (trace de cada etapa do agente).
+The agent talks to users in Brazilian Portuguese (prompts, answers and UI), since the dataset comes
+from a Brazilian marketplace; the code and documentation are in English.
+
+> Work in progress. Current stage: **8 — Deploy** (public demo, final README and GIF).
 
 ```
 $ uv run python scripts/chat.py "Qual o tempo médio de entrega em dias?"
+# "What is the average delivery time in days?"
 
 SQL:
 SELECT round(avg(datediff('day', order_purchase_timestamp, order_delivered_customer_date)), 2)
@@ -23,131 +28,133 @@ Resposta: O tempo médio de entrega foi de 12,5 dias.
 
 ## Stack
 
-- Python 3.12, gerenciado com [uv](https://docs.astral.sh/uv/)
-- DuckDB (banco analítico embutido)
-- LLM via API compatível com OpenAI — Groq (free tier) por padrão, OpenRouter como alternativa
-- Agente em Python puro (sem framework de agentes)
+- Python 3.12, managed with [uv](https://docs.astral.sh/uv/)
+- DuckDB (embedded analytical database)
+- LLM through an OpenAI-compatible API — Groq (free tier) by default, OpenRouter as an alternative
+- Agent written in plain Python (no agent framework)
 
-## Como rodar
+## Getting started
 
 ```bash
-uv sync                               # cria .venv e instala tudo a partir do uv.lock
-cp .env.example .env                  # preencha GROQ_API_KEY
-uv run python scripts/check_llm.py    # testa a conexão com o LLM
-uv run python scripts/load_data.py    # baixa o Olist (sem conta Kaggle) e gera data/olist.duckdb
-uv run streamlit run streamlit_app.py # interface web em http://localhost:8501
-uv run python scripts/chat.py         # pergunte no terminal (ou passe a pergunta como argumento)
-uv run python scripts/evaluate.py     # mede a taxa de acerto (eval/questions.toml -> eval/results/)
-uv run python scripts/traces.py       # latência por etapa, retries, tokens e erros (logs/traces.jsonl)
-uv run pytest                         # testes
+uv sync                               # creates .venv and installs everything from uv.lock
+cp .env.example .env                  # fill in GROQ_API_KEY
+uv run python scripts/check_llm.py    # tests the connection to the LLM
+uv run python scripts/load_data.py    # downloads Olist (no Kaggle account needed) and builds data/olist.duckdb
+uv run streamlit run streamlit_app.py # web UI at http://localhost:8501
+uv run python scripts/chat.py         # ask from the terminal (or pass the question as an argument)
+uv run python scripts/evaluate.py     # measures accuracy (eval/questions.toml -> eval/results/)
+uv run python scripts/traces.py       # latency per step, retries, tokens and errors (logs/traces.jsonl)
+uv run pytest                         # tests
 uv run ruff check .                   # lint
 ```
 
-## Estrutura
+## Project structure
 
 ```
-src/textsql/        código do agente
-  config.py         leitura e validação do .env
-  llm/              interface de LLM (trocar de provedor = mudar LLM_PROVIDER no .env)
-  load.py           carga dos CSVs do Olist no DuckDB
-  db.py             conexão blindada (read-only, sem acesso externo), limite de linhas e timeout
-  guardrails.py     valida o SQL do LLM pela AST (sqlglot) antes de executar
-  errors.py         exceções: corrigível (volta ao LLM) x bloqueio x falha do provedor
-  schema.py         descrição do schema para o prompt (DDL gerado + notas de negócio)
-  agent.py          pergunta -> SQL -> validação -> execução -> resposta, com autocorreção
-  sql_utils.py      extrai o SQL da resposta do modelo
-  display.py        escolhe o gráfico pelo formato do resultado; formatação pt-BR
-  evaluation.py     compara o resultado do agente com o de um SQL de referência
-  tracing.py        trace/span de cada pergunta; destinos: JSONL e log
-  prompts/          textos que vão para o LLM (.md), carregados por load_prompt()
-streamlit_app.py    interface web: chat, gráfico, tabela e SQL de cada resposta
-eval/               perguntas de avaliação com SQL de referência e resultados de cada rodada
-scripts/            utilitários de linha de comando
-tests/              pytest (usa um Olist em miniatura; testes do banco real pulam se ele não existir)
-data/               dataset e banco (não versionados)
+src/textsql/        agent code
+  config.py         reads and validates .env
+  llm/              LLM interface (switching providers = changing LLM_PROVIDER in .env)
+  load.py           loads the Olist CSVs into DuckDB
+  db.py             hardened connection (read-only, no external access), row limit and timeout
+  guardrails.py     validates the LLM's SQL through its AST (sqlglot) before running it
+  errors.py         exceptions: recoverable (sent back to the LLM) vs. blocked vs. provider failure
+  schema.py         schema description for the prompt (generated DDL + business notes)
+  agent.py          question -> SQL -> validation -> execution -> answer, with self-correction
+  sql_utils.py      extracts the SQL from the model's response
+  display.py        picks the chart from the shape of the result; pt-BR formatting
+  evaluation.py     compares the agent's result with the result of a reference SQL
+  tracing.py        trace/span for each question; sinks: JSONL and log
+  prompts/          text sent to the LLM (.md), loaded by load_prompt()
+streamlit_app.py    web UI: chat, chart, table and SQL for each answer
+eval/               evaluation questions with reference SQL, and the results of each run
+scripts/            command-line utilities
+tests/              pytest (uses a miniature Olist; tests against the real database skip if it is missing)
+data/               dataset and database (not versioned)
 ```
 
-## Arquitetura e trade-offs
+## Architecture and trade-offs
 
-### Fluxo do agente
+### Agent flow
 
 ```
-pergunta ─► LLM gera SQL ─► guardrails ─► DuckDB (limite + timeout) ─► LLM redige resposta
-               ▲                │  │                │
-               └── erro corrigível (sintaxe, coluna inexistente, timeout): até 3 tentativas
-                                   └─► bloqueio de segurança: para na hora, sem nova tentativa
+question ─► LLM generates SQL ─► guardrails ─► DuckDB (limit + timeout) ─► LLM writes the answer
+                ▲                    │  │                 │
+                └── recoverable error (syntax, unknown column, timeout): up to 3 attempts
+                                        └─► security block: stops immediately, no retry
 ```
 
-`Agent.ask()` devolve um `AgentResult` com `status`:
-`ok` | `unanswerable` (o modelo respondeu `SEM_SQL:`) | `blocked` | `failed` (esgotou tentativas),
-além do histórico de tentativas (`attempts`).
+`Agent.ask()` returns an `AgentResult` with a `status`:
+`ok` | `unanswerable` (the model replied `SEM_SQL:`) | `blocked` | `failed` (ran out of attempts),
+plus the history of attempts (`attempts`).
 
-### Avaliação
+### Evaluation
 
-30 perguntas em `eval/questions.toml` (contagem, agregação, ranking, temporal, pegadinhas do
-schema e 3 pedidos que devem ser recusados), cada uma com SQL de referência conferido à mão.
-O script compara o **resultado** do SQL do agente com o da referência, não o texto do SQL
-(*execution accuracy*): nomes de coluna ignorados, colunas extras aceitas, ordem só quando a
-pergunta pede, tolerância numérica de 0,1%.
+30 questions in `eval/questions.toml` (counting, aggregation, ranking, time-based, schema traps
+and 3 requests that must be refused), each with a hand-checked reference SQL. The script compares
+the **result** of the agent's SQL with the reference result, not the SQL text
+(*execution accuracy*): column names are ignored, extra columns are accepted, row order only
+matters when the question asks for it, and there is a 0.1% numeric tolerance.
 
-| Rodada | Mudança | Acerto |
+| Run | Change | Accuracy |
 |---|---|---|
 | 1 | — | 26/30 (87%) |
-| 2 | notas do schema: data da compra para períodos; filtro `delivered` só em vendas/receita; referência alternativa onde "vendido" é ambíguo | 28/30 (93%) |
-| 3 | referência alternativa para "entregues em cada ano" (ano da compra ou da entrega) | **29/30 (97%)** |
+| 2 | schema notes: purchase date for time periods; `delivered` filter only for sales/revenue; alternative reference where "sold" is ambiguous | 28/30 (93%) |
+| 3 | alternative reference for "delivered in each year" (purchase year or delivery year) | **29/30 (97%)** |
 
-Modelo `openai/gpt-oss-120b` (Groq), todas acertadas de primeira, latência média ~1 s por SQL.
-Erro restante: em "valor total pago por tipo de pagamento" o agente filtra pedidos entregues
-sem a pergunta pedir. Relatórios completos em `eval/results/`.
+Model `openai/gpt-oss-120b` (Groq), all correct on the first attempt, average latency ~1 s per SQL.
+Remaining error: for "total amount paid by payment type" the agent filters delivered orders even
+though the question does not ask for it. Full reports in `eval/results/`.
 
-Limitações: 30 perguntas é pouco para separar modelos parecidos; o mesmo conjunto guiou os
-ajustes do prompt (o ideal é um conjunto separado só para teste); o loop de autocorreção não foi
-acionado nessas rodadas, então ele é coberto pelos testes unitários, não por esta métrica.
+Limitations: 30 questions are too few to tell similar models apart; the same set guided the prompt
+tuning (ideally there would be a separate, test-only set); the self-correction loop was not
+triggered in these runs, so it is covered by unit tests, not by this metric.
 
-### Observabilidade
+### Observability
 
-Cada pergunta gera um **trace** com um **span** por etapa (`generate_sql`, `validate`,
-`execute`, `answer`; as três primeiras repetem a cada tentativa). Cada span guarda duração,
-tentativa, entrada, saída, tokens e erro. O system prompt (~5 mil caracteres) não é repetido
-em cada trace: vai um hash (`prompt_version`), que diz qual versão do prompt gerou cada resposta.
+Each question produces a **trace** with one **span** per step (`generate_sql`, `validate`,
+`execute`, `answer`; the first three repeat on every attempt). Each span records duration,
+attempt, input, output, tokens and error. The system prompt (~5k characters) is not repeated in
+every trace: a hash (`prompt_version`) is stored instead, telling which prompt version produced
+each answer.
 
-- `logs/traces.jsonl`: um trace por linha (fora do git; `TRACE_FILE=off` desliga).
-- Log `textsql` (INFO): uma linha por pergunta, visível no console e nos logs da hospedagem.
-- Interface: expander "SQL e etapas" com a linha do tempo; terminal: resumo de tempo e tokens.
-- `scripts/traces.py`: p50/p95 por etapa, taxa de nova tentativa, tokens e erros mais comuns.
+- `logs/traces.jsonl`: one trace per line (not versioned; `TRACE_FILE=off` disables it).
+- `textsql` logger (INFO): one line per question, visible in the console and in the hosting logs.
+- UI: the "SQL e etapas" (SQL and steps) expander shows the timeline; terminal: time and token summary.
+- `scripts/traces.py`: p50/p95 per step, retry rate, tokens and most common errors.
 
-Falha ao gravar trace nunca derruba o agente; falha do LLM no meio também gera trace
-(`status=llm_error`). Mesmo modelo de trace/span do OpenTelemetry, sem dependência externa.
+A failure while writing a trace never takes the agent down; an LLM failure mid-question also
+produces a trace (`status=llm_error`). Same trace/span model as OpenTelemetry, with no external
+dependency.
 
-Medição real (gpt-oss-120b na Groq): gerar SQL ~1,4 s (p50), validar ~12 ms, executar ~50 ms,
-redigir a resposta ~1,1 s; ~2,6 mil tokens por pergunta. Com o limite de 8 mil tokens/minuto do
-free tier, a demo comporta ~3 perguntas por minuto.
+Real measurements (gpt-oss-120b on Groq): generating SQL ~1.4 s (p50), validating ~12 ms,
+executing ~50 ms, writing the answer ~1.1 s; ~2.6k tokens per question. With the free tier's
+limit of 8k tokens/minute, the demo handles ~3 questions per minute.
 
-### Memória de conversa
+### Conversation memory
 
-O agente não guarda estado: quem chama passa o histórico (`agent.ask(pergunta, history)`).
-As últimas 3 perguntas respondidas com sucesso entram no prompt como pares
-pergunta → SQL, o que permite seguimentos como "e em 2018?". Sem estado, um único agente em cache
-atende todas as sessões do Streamlit; o histórico de cada uma fica no `st.session_state`.
+The agent is stateless: the caller passes the history (`agent.ask(question, history)`).
+The last 3 successfully answered questions go into the prompt as question → SQL pairs, which
+enables follow-ups such as "e em 2018?" ("and in 2018?"). Being stateless, a single cached agent
+serves every Streamlit session; each session's history lives in `st.session_state`.
 
-### Interface
+### User interface
 
-| Resultado | Exibição |
+| Result | Display |
 |---|---|
-| 1 linha | números em destaque (`st.metric`), formato brasileiro |
-| tempo + número | linha (um único eixo Y; a 1ª medida) |
-| categoria + número (até 30 linhas) | barras horizontais na ordem do SQL |
-| outros | só a tabela |
+| 1 row | highlighted numbers (`st.metric`), Brazilian number format |
+| time + number | line chart (a single Y axis; the first measure) |
+| category + number (up to 30 rows) | horizontal bars in SQL order |
+| anything else | table only |
 
-A tabela e o SQL (com as tentativas que falharam) ficam sempre disponíveis em cada resposta.
+The table and the SQL (including failed attempts) are always available for every answer.
 
-### Segurança em camadas
+### Layered security
 
-| Camada | O que faz | Por que não basta sozinha |
+| Layer | What it does | Why it is not enough on its own |
 |---|---|---|
-| Prompt | pede só `SELECT`; dá a saída `SEM_SQL:` para pedidos fora do escopo | o modelo pode desobedecer ou ser induzido |
-| `guardrails.py` (AST) | um único comando de leitura; nenhum DML/DDL na árvore (nem em CTE); só tabelas do schema; sem funções de arquivo/rede/ambiente | outro parser pode divergir do DuckDB; denylist de funções é incompleta |
-| `db.py` (motor) | `read_only`, `enable_external_access=false`, `lock_configuration=true`; parser do DuckDB confirma um único `SELECT` | `read_only` ainda permite `CREATE TEMP TABLE`, por isso a AST |
+| Prompt | asks for `SELECT` only; provides the `SEM_SQL:` output for out-of-scope requests | the model may disobey or be manipulated |
+| `guardrails.py` (AST) | a single read statement; no DML/DDL anywhere in the tree (not even in a CTE); only schema tables; no file/network/environment functions | another parser may disagree with DuckDB; a function denylist is never complete |
+| `db.py` (engine) | `read_only`, `enable_external_access=false`, `lock_configuration=true`; DuckDB's own parser confirms a single `SELECT` | `read_only` still allows `CREATE TEMP TABLE`, hence the AST check |
 
-Limites: `SQL_MAX_ROWS` (padrão 1000, detectado com `LIMIT N+1`), `SQL_TIMEOUT_SECONDS`
-(padrão 10, via `interrupt()`), `AGENT_MAX_ATTEMPTS` (padrão 3).
+Limits: `SQL_MAX_ROWS` (default 1000, detected with `LIMIT N+1`), `SQL_TIMEOUT_SECONDS`
+(default 10, via `interrupt()`), `AGENT_MAX_ATTEMPTS` (default 3).
