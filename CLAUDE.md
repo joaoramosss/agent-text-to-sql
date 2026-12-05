@@ -103,4 +103,4 @@ updated, one commit per stage.
 5. ✅ Streamlit UI with charts and conversation memory
 6. ✅ Evaluation: 30 questions, result-based comparison (29/30)
 7. ✅ Observability: trace per question (steps, time, tokens, errors) + `scripts/traces.py`
-8. Demo deploy, final README and GIF
+8. ✅ Deploy: Streamlit Community Cloud (database built on first run, rate-limit handling, session cap), README and GIF

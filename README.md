@@ -7,7 +7,15 @@ fails → answers with a table/chart and a short explanation.
 The agent talks to users in Brazilian Portuguese (prompts, answers and UI), since the dataset comes
 from a Brazilian marketplace; this documentation is in English.
 
-> Work in progress. Current stage: **8 — Deploy** (public demo, final README and GIF).
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://olist-text-to-sql.streamlit.app/)
+
+**Live demo: [olist-text-to-sql.streamlit.app](https://olist-text-to-sql.streamlit.app/)**
+— free tier: ~3 questions per minute shared by all visitors, 20 per session. If the app has been
+idle it may ask to be woken up, which takes about a minute.
+
+![Demo: ranking question with bar chart, follow-up question "e em 2018?" and the SQL/steps panel](docs/demo.gif)
+
+From the terminal:
 
 ```
 $ uv run python scripts/chat.py "Qual o tempo médio de entrega em dias?"
@@ -93,6 +101,7 @@ eval/               evaluation questions with reference SQL, and the results of 
 scripts/            command-line utilities
 tests/              pytest (uses a miniature Olist; tests against the real database skip if it is missing)
 data/               dataset and database (not versioned)
+docs/               demo GIF
 ```
 
 ## Architecture and trade-offs
