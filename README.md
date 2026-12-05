@@ -56,6 +56,12 @@ uv run pytest                         # tests
 uv run ruff check .                   # lint
 ```
 
+Or open it in **GitHub Codespaces** (*Code → Codespaces*): the dev container installs Python 3.12
+and every dependency from `uv.lock`, then starts the web UI; the database is built on first run.
+Add `GROQ_API_KEY` as a [Codespaces secret](https://github.com/settings/codespaces) (it becomes
+an environment variable) instead of writing it into a file. The forwarded port stays private to
+your GitHub account unless you change its visibility.
+
 ## Deployment
 
 The demo runs on [Streamlit Community Cloud](https://streamlit.io/cloud) (free tier), deployed
@@ -102,6 +108,7 @@ scripts/            command-line utilities
 tests/              pytest (uses a miniature Olist; tests against the real database skip if it is missing)
 data/               dataset and database (not versioned)
 docs/               demo GIF
+.devcontainer/      GitHub Codespaces setup (Python 3.12, uv sync --locked)
 ```
 
 ## Architecture and trade-offs

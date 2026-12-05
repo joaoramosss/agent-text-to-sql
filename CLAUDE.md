@@ -50,6 +50,7 @@ scripts/           check_llm, load_data, chat (terminal), evaluate, traces
 eval/              questions.toml (questions + reference SQL) and results/ (each run)
 tests/             pytest; miniature Olist in conftest, FakeLLM, no network
 data/              CSVs and generated database (not versioned)
+.devcontainer/     GitHub Codespaces: Python 3.12 + uv sync --locked, starts the web UI
 ```
 
 ## Commands
