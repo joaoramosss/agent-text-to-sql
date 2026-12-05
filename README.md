@@ -13,6 +13,8 @@ from a Brazilian marketplace; this documentation is in English.
 — free tier: ~3 questions per minute shared by all visitors, 20 per session. If the app has been
 idle it may ask to be woken up, which takes about a minute.
 
+More projects in the author's portfolio: [joaoramoss.vercel.app](https://joaoramoss.vercel.app/).
+
 ![Demo: ranking question with bar chart, follow-up question "e em 2018?" and the SQL/steps panel](docs/demo.gif)
 
 From the terminal:

@@ -105,3 +105,4 @@ updated, one commit per stage.
 6. ✅ Evaluation: 30 questions, result-based comparison (29/30)
 7. ✅ Observability: trace per question (steps, time, tokens, errors) + `scripts/traces.py`
 8. ✅ Deploy: Streamlit Community Cloud (database built on first run, rate-limit handling, session cap), README and GIF
+9. ✅ Portfolio: [joaoramoss.vercel.app](https://joaoramoss.vercel.app/) (static site on Vercel, separate repo) linking to the demo and the code
